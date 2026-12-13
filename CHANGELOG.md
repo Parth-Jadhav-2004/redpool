@@ -9,6 +9,7 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 - An unreachable BMC now answers `502 Bad Gateway`, or `504 Gateway Timeout` when it does not respond in time, instead of `500` or `404`. The error log names the underlying exception.
 
 ### Fixed
+- Cacheable GET requests now return the upstream `ETag` on both cache misses and hits, so clients can use it in `If-Match` writes.
 - A Redfish action now clears the cached reads of the resource it acts on. Posting `ComputerSystem.Reset` used to leave the system's old `PowerState` in the response cache for up to `cache.response_ttl`, and `LogService.ClearLog` left the old log `Entries`. An action posted to `<resource>/Actions/...` now drops `<resource>` and everything under it, for every credential scope.
 - A GET served through a vendor request rewrite (HPE `Systems/{id}/Storage` and `Systems/{id}/PCIeDevices`, HPE and Lenovo `NetworkAdapters/{id}/Ports`, Dell ports and storage controllers) now matches its rule when the URL has a query string, honors `$select`, passes through upstream headers such as `ETag` and `Retry-After`, and logs and counts a normalizer failure in `redpool_normalization_errors_total` instead of hiding it. Before, `Systems/1/Storage?$select=Members` on HPE skipped the SmartStorage rewrite and returned no controllers. The query is no longer sent to the BMC on the rewritten path.
 - Power supply normalization now keeps a zero-watt `LastPowerOutputWatts` reading instead of reporting it as missing.

@@ -109,13 +109,17 @@ class FreshJsonResponse(StaticRestResponse):
 
 
 def _static_response_for_get(
-    path: str, payload: str, parsed: dict | None = None
+    path: str, snapshot: tuple[str, str | None], parsed: dict | None = None
 ) -> StaticRestResponse:
     """Build a connection-free response without re-encoding the cached text."""
+    payload, etag = snapshot
+    headers = {"Content-Type": "application/json"}
+    if etag is not None:
+        headers["ETag"] = etag
     fields = {
         "restreq": RestRequest(path, method="GET"),
         "Status": 200,
-        "Headers": {"Content-Type": "application/json"},
+        "Headers": headers,
         "Content": payload,
     }
     if parsed is not None:
@@ -262,10 +266,10 @@ class CachedRedfishClient(HttpClient):
         if self._is_cacheable(path) and not args and not headers:
             # Scope in the key: a response read with one credential is never served to another.
             cache_key = f"response:{self._base_url}:{self.auth_scope}:{path}"
-            cached_body = self.cache.get(cache_key)
-            if cached_body is not None:
+            snapshot = self.cache.get(cache_key)
+            if snapshot is not None:
                 self.logger.debug(f"Cache hit for {path}")
-                return _static_response_for_get(path, cached_body)
+                return _static_response_for_get(path, snapshot)
 
             self.logger.debug(f"Cache miss for {path}")
             response = self.base_client.get(path, args, headers)
@@ -277,8 +281,13 @@ class CachedRedfishClient(HttpClient):
                 except Exception:
                     body = None
                 if isinstance(body, dict):
-                    payload = json.dumps(body)
-                    self.cache.set(cache_key, payload)
+                    getter = getattr(response, "getheader", None)
+                    etag = getter("ETag") if callable(getter) else None
+                    snapshot = (
+                        json.dumps(body),
+                        etag if isinstance(etag, str) else None,
+                    )
+                    self.cache.set(cache_key, snapshot)
                     release_rest_response(response)
                     # The SDK parses a fresh tree on each access. Custom clients
                     # may instead own and reuse their response dictionaries.
@@ -287,7 +296,7 @@ class CachedRedfishClient(HttpClient):
                         if type(response) in (RestResponse, StaticRestResponse)
                         else None
                     )
-                    return _static_response_for_get(path, payload, parsed)
+                    return _static_response_for_get(path, snapshot, parsed)
                 # Not a JSON object (XML, an array, no body): the caller gets the upstream
                 # response as it is, and nothing is cached.
 

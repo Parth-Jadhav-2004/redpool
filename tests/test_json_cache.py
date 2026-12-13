@@ -13,7 +13,7 @@ import pytest
 from redfish.rest.v1 import RestRequest, RestResponse
 
 from redpool.cache import InMemoryCache
-from redpool.proxy import RedfishProxy
+from redpool.proxy import RedfishProxy, ServerMetadata
 from redpool.redfish_client import CachedRedfishClient
 from redpool.responses import RawBody
 
@@ -66,13 +66,13 @@ def test_concurrent_readers_have_independent_bodies(shared_miss):
     release.assert_called_once()
 
 
-def _sdk_client():
+def _sdk_client(headers=None):
     base, client = _client()
     release = Mock()
     http = SimpleNamespace(
         content=b'{"Members":[{"Id":"1"}]}',
         status_code=200,
-        headers={},
+        headers=headers if headers is not None else {},
         raw=SimpleNamespace(release_conn=release),
     )
     base.get.return_value = RestResponse(RestRequest(PATH), http)
@@ -119,3 +119,28 @@ def test_expired_snapshot_is_refetched_without_extending_ttl():
         clock.return_value = 301
         assert client.get(PATH).dict["Members"][0]["Id"] == "2"
     assert base.get.call_count == 2
+
+
+@pytest.mark.parametrize("etag", ['W/"rev-1"', '"rev-2"', None])
+def test_cacheable_get_replays_only_upstream_etag_on_miss_and_hit(etag):
+    headers = {
+        "retry-after": "30",
+        "x-auth-token": "test-token",
+        "location": "/session",
+        "www-authenticate": "Basic",
+    }
+    if etag is not None:
+        headers["etag"] = etag
+    client, release = _sdk_client(headers)
+    release.side_effect = headers.clear
+    proxy = RedfishProxy()
+    metadata = ServerMetadata(hostname="bmc", vendor="Dell", model="test")
+
+    for _ in range(2):
+        _, _, status, _, forwarded = proxy.proxy_request(
+            PATH, backend_client=client, server_metadata=metadata
+        )
+        assert status == 200
+        assert forwarded == ({"ETag": etag} if etag is not None else {})
+    client.base_client.get.assert_called_once()
+    release.assert_called_once()
