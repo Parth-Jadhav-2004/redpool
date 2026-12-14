@@ -787,12 +787,16 @@ class RedfishProxy:
                         self.objecttype_cache.set(cache_key, current_path_type)
                     else:
                         parent_response = redfish_client.get(current_path)
-                        resp_dict = self._safe_response_dict(parent_response) or {}
-                        if "Collection" in (resp_dict.get("@odata.type") or ""):
+                        resp_dict = self._safe_response_dict(parent_response)
+                        if resp_dict is None:
+                            # Do not poison objecttype_cache on 4xx/5xx or non-JSON responses.
+                            current_path_type = ResourceType.RESOURCE
+                        elif "Collection" in (resp_dict.get("@odata.type") or ""):
                             current_path_type = ResourceType.COLLECTION
+                            self.objecttype_cache.set(cache_key, current_path_type)
                         else:
                             current_path_type = ResourceType.RESOURCE
-                        self.objecttype_cache.set(cache_key, current_path_type)
+                            self.objecttype_cache.set(cache_key, current_path_type)
             except Exception as e:
                 self.logger.debug(
                     f"Error checking resource type at {current_path}: {e}"
